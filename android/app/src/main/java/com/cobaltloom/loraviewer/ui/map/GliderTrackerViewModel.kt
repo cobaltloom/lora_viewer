@@ -55,6 +55,7 @@ import com.cobaltloom.loraviewer.ui.common.assignGliderColorSlots
 import com.cobaltloom.loraviewer.ui.common.gliderColor
 import java.time.Duration
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -632,6 +633,8 @@ class GliderTrackerViewModel(
             }
             pendingFixes += positions
             analyzeIfDue(source)
+        } catch (e: CancellationException) {
+            throw e // polling was restarted or stopped; not a failure
         } catch (e: Exception) {
             // Polling repeats the same failure every second or so; alert once until it changes or clears.
             val message = e.message

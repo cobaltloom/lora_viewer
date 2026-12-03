@@ -43,6 +43,10 @@ actor OGNDeviceDatabase {
     private var lastDownloadAttempt: Date?
     private var consecutiveFailures = 0
     private var lastFailureReason: String?
+    /// The download in flight, shared by every caller and not tied to any of them: the map's polling
+    /// restarts (cancelling its fetch) on a source switch or when the view reappears, and a slow
+    /// 5 MB download cancelled each time never finished.
+    private var downloadTask: Task<Void, Never>?
 
     private init(name: String, url: URL, cacheFileName: String, registrationPrefix: String?, session: URLSession) {
         self.name = name
@@ -79,17 +83,21 @@ actor OGNDeviceDatabase {
         let modified = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date
         // Without any cache a failed download would otherwise be retried on every refresh.
         let retryDue = lastDownloadAttempt.map { Date().timeIntervalSince($0) >= retryInterval } ?? true
-        if modified.map({ Date().timeIntervalSince($0) >= Self.maxAge }) ?? true, retryDue {
+        if downloadTask == nil, modified.map({ Date().timeIntervalSince($0) >= Self.maxAge }) ?? true, retryDue {
             lastDownloadAttempt = Date()
-            do {
-                try await download(to: file)
-                consecutiveFailures = 0
-                lastFailureReason = nil
-            } catch {
-                consecutiveFailures += 1
-                lastFailureReason = error.localizedDescription
+            downloadTask = Task {
+                do {
+                    try await self.download(to: file)
+                    self.consecutiveFailures = 0
+                    self.lastFailureReason = nil
+                } catch {
+                    self.consecutiveFailures += 1
+                    self.lastFailureReason = error.localizedDescription
+                }
+                self.downloadTask = nil
             }
         }
+        await downloadTask?.value
         guard let data = try? Data(contentsOf: file) else {
             throw DeviceDatabaseError(databaseName: name, reason: lastFailureReason)
         }

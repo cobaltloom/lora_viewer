@@ -171,6 +171,9 @@ final class GliderTrackerViewModel: ObservableObject {
             lastUpdated = Date()
             lastFetchError = nil
             if errorMessage != nil { errorMessage = nil }
+        } catch is CancellationError {
+            // Polling was restarted or stopped; not a failure.
+        } catch let error as URLError where error.code == .cancelled {
         } catch {
             // Polling repeats the same failure every few seconds; alert once until it changes or clears.
             let message = error.localizedDescription
