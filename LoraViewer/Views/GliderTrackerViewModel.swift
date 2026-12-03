@@ -30,6 +30,8 @@ final class GliderTrackerViewModel: ObservableObject {
     private static let analysisInterval: TimeInterval = 3
     @Published var lastUpdated: Date?
     @Published var errorMessage: String?
+    /// The last failed refresh's message, already alerted; nil after a successful refresh.
+    private var lastFetchError: String?
     @Published var isLoading = false
     /// Each glider's positions for its current flight, keyed by imei — drawn
     /// on the map as a trail. Persisted to UserDefaults so a trail survives
@@ -167,9 +169,17 @@ final class GliderTrackerViewModel: ObservableObject {
             pendingFixes.append(contentsOf: fetched)
             analyzeIfDue(source: source)
             lastUpdated = Date()
+            lastFetchError = nil
             if errorMessage != nil { errorMessage = nil }
+        } catch is CancellationError {
+            // Polling was restarted or stopped; not a failure.
+        } catch let error as URLError where error.code == .cancelled {
         } catch {
-            errorMessage = error.localizedDescription
+            // Polling repeats the same failure every few seconds; alert once until it changes or clears.
+            let message = error.localizedDescription
+            guard message != lastFetchError else { return }
+            lastFetchError = message
+            errorMessage = message
         }
     }
 

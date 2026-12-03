@@ -55,6 +55,7 @@ import com.cobaltloom.loraviewer.ui.common.assignGliderColorSlots
 import com.cobaltloom.loraviewer.ui.common.gliderColor
 import java.time.Duration
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -278,6 +279,8 @@ class GliderTrackerViewModel(
     /** Every fix polled since the last analysis pass, in poll order, so the timed tracks and trails get
      * all of them (FLARM sends a fix about every second in flight) even though analysis runs less often. */
     private val pendingFixes = mutableListOf<GliderPosition>()
+    /** The last failed refresh's message, already alerted; null after a successful refresh. */
+    private var lastFetchError: String? = null
     private var lastAnalysisMillis = 0L
     /** Each glider's latest fix at/below the ground threshold (see [recordTimedPoints]). */
     private val lastGroundFixes = mutableMapOf<String, TimedPoint>()
@@ -624,13 +627,20 @@ class GliderTrackerViewModel(
                 return
             }
             // Every poll (each second for FLARM) only moves the markers; the rest runs in analyzeIfDue.
+            lastFetchError = null
             _uiState.update {
                 it.copy(positions = positions, lastUpdated = Instant.now(), errorMessage = null, isLoading = false)
             }
             pendingFixes += positions
             analyzeIfDue(source)
+        } catch (e: CancellationException) {
+            throw e // polling was restarted or stopped; not a failure
         } catch (e: Exception) {
-            _uiState.update { it.copy(errorMessage = e.message, isLoading = false) }
+            // Polling repeats the same failure every second or so; alert once until it changes or clears.
+            val message = e.message
+            val isNew = message != lastFetchError
+            lastFetchError = message
+            _uiState.update { if (isNew) it.copy(errorMessage = message, isLoading = false) else it.copy(isLoading = false) }
         }
     }
 
