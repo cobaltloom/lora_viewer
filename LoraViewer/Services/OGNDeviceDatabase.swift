@@ -10,15 +10,30 @@ struct OGNDevice {
     let isIdentified: Bool
 }
 
+/// The device database could not be loaded and there is no cache to fall back on.
+struct DeviceDatabaseError: LocalizedError {
+    let databaseName: String
+    /// Why the last download failed, e.g. "インターネット接続がオフラインのようです。"
+    let reason: String?
+
+    var errorDescription: String? {
+        let message = "機体データベース(\(databaseName))を取得できませんでした。通信状態を確認してください。自動で再試行します。"
+        return reason.map { "\(message)\n(\($0))" } ?? message
+    }
+}
+
 /// A device database in the OGN DDB JSON format, cached on disk and refreshed daily: the OGN DDB
 /// itself (`ogn()`) or FlarmNet's export of the same format (`flarmNet()`). OGN's data usage rules
 /// require anyone redistributing OGN data to follow the OGN DDB's privacy choices, so positions are
 /// not shown until it has been loaded at least once.
 actor OGNDeviceDatabase {
     private static let maxAge: TimeInterval = 24 * 3600
-    private static let retryInterval: TimeInterval = 10 * 60
+    /// After a failed download the next try waits this long, doubling per failure up to `maxRetryInterval`.
+    private static let firstRetryInterval: TimeInterval = 30
+    private static let maxRetryInterval: TimeInterval = 5 * 60
 
     private let session: URLSession
+    private let name: String
     private let url: URL
     private let cacheFileName: String
     /// Only entries whose registration starts with this are kept; nil keeps everything.
@@ -26,8 +41,11 @@ actor OGNDeviceDatabase {
     private var devices: [String: OGNDevice]?
     private var loadedAt: Date?
     private var lastDownloadAttempt: Date?
+    private var consecutiveFailures = 0
+    private var lastFailureReason: String?
 
-    private init(url: URL, cacheFileName: String, registrationPrefix: String?, session: URLSession) {
+    private init(name: String, url: URL, cacheFileName: String, registrationPrefix: String?, session: URLSession) {
+        self.name = name
         self.url = url
         self.cacheFileName = cacheFileName
         self.registrationPrefix = registrationPrefix
@@ -36,14 +54,14 @@ actor OGNDeviceDatabase {
 
     /// The OGN DDB (http://ddb.glidernet.org): names and the owners' privacy choices.
     static func ogn(session: URLSession = .shared) -> OGNDeviceDatabase {
-        OGNDeviceDatabase(url: URL(string: "https://ddb.glidernet.org/download/?j=1&t=1")!,
+        OGNDeviceDatabase(name: "OGN", url: URL(string: "https://ddb.glidernet.org/download/?j=1&t=1")!,
                           cacheFileName: "ogn_ddb.json", registrationPrefix: nil, session: session)
     }
 
     /// FlarmNet (https://www.flarmnet.org), Japanese registrations only: names for aircraft that are
     /// not in the OGN DDB.
     static func flarmNet(session: URLSession = .shared) -> OGNDeviceDatabase {
-        OGNDeviceDatabase(url: URL(string: "https://www.flarmnet.org/files/ddb.json")!,
+        OGNDeviceDatabase(name: "FlarmNet", url: URL(string: "https://www.flarmnet.org/files/ddb.json")!,
                           cacheFileName: "flarmnet_ddb.json", registrationPrefix: "JA", session: session)
     }
 
@@ -60,13 +78,20 @@ actor OGNDeviceDatabase {
         let file = cacheURL
         let modified = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date
         // Without any cache a failed download would otherwise be retried on every refresh.
-        let retryDue = lastDownloadAttempt.map { Date().timeIntervalSince($0) >= Self.retryInterval } ?? true
+        let retryDue = lastDownloadAttempt.map { Date().timeIntervalSince($0) >= retryInterval } ?? true
         if modified.map({ Date().timeIntervalSince($0) >= Self.maxAge }) ?? true, retryDue {
             lastDownloadAttempt = Date()
-            try? await download(to: file)
+            do {
+                try await download(to: file)
+                consecutiveFailures = 0
+                lastFailureReason = nil
+            } catch {
+                consecutiveFailures += 1
+                lastFailureReason = error.localizedDescription
+            }
         }
         guard let data = try? Data(contentsOf: file) else {
-            throw TrailRouteAPIError.serverError("機体データベースを取得できませんでした")
+            throw DeviceDatabaseError(databaseName: name, reason: lastFailureReason)
         }
         let parsed = try Self.parse(data, registrationPrefix: registrationPrefix)
         devices = parsed
@@ -74,12 +99,19 @@ actor OGNDeviceDatabase {
         return parsed
     }
 
+    /// 30 s, 1 min, 2 min, 4 min, then 5 min.
+    private var retryInterval: TimeInterval {
+        guard consecutiveFailures > 0 else { return 0 }
+        return min(Self.firstRetryInterval * pow(2, Double(consecutiveFailures - 1)), Self.maxRetryInterval)
+    }
+
     private func download(to file: URL) async throws {
         var request = URLRequest(url: url)
         request.setValue(OGNAPI.userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw TrailRouteAPIError.invalidResponse
+        guard let http = response as? HTTPURLResponse else { throw TrailRouteAPIError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw TrailRouteAPIError.serverError("HTTP \(http.statusCode)")
         }
         _ = try Self.parse(data, registrationPrefix: registrationPrefix) // don't replace a good cache with something unparseable
         // Cache only the entries we use (FlarmNet: a few KB instead of ~2 MB).
