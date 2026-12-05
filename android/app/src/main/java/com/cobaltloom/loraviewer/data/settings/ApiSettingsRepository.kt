@@ -97,6 +97,7 @@ class ApiSettingsRepository(
         /** Last `ognEnabled` seen from Firestore, so launch doesn't briefly poll LoRa before the
          * snapshot arrives. */
         val OGN_ENABLED_CACHED = booleanPreferencesKey("ognEnabledCached")
+        val APP_OPEN_ADS_ENABLED_CACHED = booleanPreferencesKey("appOpenAdsEnabledCached")
     }
 
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -104,6 +105,13 @@ class ApiSettingsRepository(
     /** Null until the first Firestore snapshot; until then the cached value applies. */
     private val ognAvailable = MutableStateFlow<Boolean?>(null)
     private val trackServer = MutableStateFlow<TrackServerConfig?>(null)
+    private val remoteAppOpenAdsEnabled = MutableStateFlow<Boolean?>(null)
+
+    /** Whether the app-open ad may be shown, from `meta/serverConfig.appOpenAdsEnabled` (missing =
+     * off), so it can be switched off remotely, e.g. on competition days. */
+    val appOpenAdsEnabled: Flow<Boolean> = combine(context.dataStore.data, remoteAppOpenAdsEnabled) { prefs, remote ->
+        remote ?: prefs[Keys.APP_OPEN_ADS_ENABLED_CACHED] ?: false
+    }
 
     val settings: Flow<ApiSettings> = combine(context.dataStore.data, ognAvailable, trackServer) { prefs, remoteOgnAvailable, server ->
         val isOgnAvailable = remoteOgnAvailable ?: prefs[Keys.OGN_ENABLED_CACHED] ?: false
@@ -176,6 +184,11 @@ class ApiSettingsRepository(
                     val ognEnabled = snapshot.getBoolean("ognEnabled") ?: false
                     ognAvailable.value = ognEnabled
                     repositoryScope.launch { context.dataStore.edit { it[Keys.OGN_ENABLED_CACHED] = ognEnabled } }
+                    val appOpenAdsEnabled = snapshot.getBoolean("appOpenAdsEnabled") ?: false
+                    remoteAppOpenAdsEnabled.value = appOpenAdsEnabled
+                    repositoryScope.launch {
+                        context.dataStore.edit { it[Keys.APP_OPEN_ADS_ENABLED_CACHED] = appOpenAdsEnabled }
+                    }
                 }
                 val remoteBaseUrl = snapshot?.getString("baseUrl")?.takeIf { it.isNotBlank() }
                     ?: return@addSnapshotListener

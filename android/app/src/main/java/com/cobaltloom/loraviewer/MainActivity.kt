@@ -49,14 +49,27 @@ import com.cobaltloom.loraviewer.ui.standings.TeamStandingsScreen
 import com.cobaltloom.loraviewer.ui.turnpoint.TurnpointHistoryScreen
 
 class MainActivity : ComponentActivity() {
+    private val adManager by lazy { AdManager.get(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             LoraViewerTheme {
-                LoraViewerApp()
+                LoraViewerApp(adManager)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        adManager.onActivityStart(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Rotating restarts the activity; that isn't leaving the app.
+        if (!isChangingConfigurations) adManager.onActivityStop()
     }
 }
 
@@ -73,10 +86,9 @@ private object Routes {
 }
 
 @Composable
-private fun LoraViewerApp() {
+private fun LoraViewerApp(adManager: AdManager) {
     val context = LocalContext.current
     val billingRepository = remember { BillingRepository(context) }
-    val adManager = remember { AdManager(context) }
     LaunchedEffect(Unit) { adManager.start() }
     CompositionLocalProvider(LocalAdManager provides adManager) {
         LoraViewerNavHost(billingRepository)
@@ -101,6 +113,11 @@ private fun LoraViewerNavHost(billingRepository: BillingRepository) {
     val apiSettingsRepository = remember { ApiSettingsRepository(context) }
     val gliderRepository = remember {
         GliderRepository(TrailRouteApiClient(), apiSettingsRepository, OgnApiClient(context.cacheDir))
+    }
+    val adManager = LocalAdManager.current
+    LaunchedEffect(adManager) {
+        adManager ?: return@LaunchedEffect
+        apiSettingsRepository.appOpenAdsEnabled.collect { adManager.appOpenAdsEnabled = it }
     }
 
     val trackerFactory = remember {

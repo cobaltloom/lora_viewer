@@ -36,7 +36,13 @@ struct LoraViewerApp: App {
                 // The tracking prompt only shows once the app is active.
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                     adManager.start()
+                    adManager.appDidBecomeActive()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                    adManager.appDidEnterBackground()
+                }
+                .onReceive(settings.$appOpenAdsEnabled) { adManager.appOpenAdsEnabled = $0 }
+                .onReceive(subscriptionManager.$isSubscribed) { adManager.isSubscribed = $0 }
         }
     }
 }
