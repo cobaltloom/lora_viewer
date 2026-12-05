@@ -48,6 +48,11 @@ final class APISettings: ObservableObject {
         // Cached so launch doesn't briefly poll LoRa before the Firestore snapshot arrives.
         didSet { UserDefaults.standard.set(isOGNAvailable, forKey: Keys.ognEnabledCached) }
     }
+    /// Whether the app-open ad may be shown, from `meta/serverConfig.appOpenAdsEnabled` (missing =
+    /// off), so it can be switched off remotely, e.g. on competition days.
+    @Published private(set) var appOpenAdsEnabled: Bool {
+        didSet { UserDefaults.standard.set(appOpenAdsEnabled, forKey: Keys.appOpenAdsEnabledCached) }
+    }
     /// The club's track server, from `meta/serverConfig` (`trackServerUrl` / `trackServerKey`).
     /// nil until both are set, which keeps trail backfill off.
     @Published private(set) var trackServer: TrackServerConfig?
@@ -83,6 +88,7 @@ final class APISettings: ObservableObject {
         static let baseURLCustomized = "apiBaseURLCustomized"
         static let dataSource = "dataSource"
         static let ognEnabledCached = "ognEnabledCached"
+        static let appOpenAdsEnabledCached = "appOpenAdsEnabledCached"
     }
 
     init() {
@@ -93,6 +99,7 @@ final class APISettings: ObservableObject {
         // FLARM by default: most club gliders carry one. Falls back to LoRa while OGN is switched off.
         dataSource = defaults.string(forKey: Keys.dataSource).flatMap(DataSource.init(rawValue:)) ?? .ogn
         isOGNAvailable = defaults.bool(forKey: Keys.ognEnabledCached)
+        appOpenAdsEnabled = defaults.bool(forKey: Keys.appOpenAdsEnabledCached)
         let storedInterval = defaults.double(forKey: Keys.refreshInterval)
         refreshIntervalSeconds = storedInterval > 0 ? storedInterval : 10
         let storedOGNInterval = defaults.double(forKey: Keys.ognRefreshInterval)
@@ -151,6 +158,10 @@ final class APISettings: ObservableObject {
                     let ognEnabled = snapshot.data()?["ognEnabled"] as? Bool ?? false
                     if ognEnabled != self.isOGNAvailable {
                         self.isOGNAvailable = ognEnabled
+                    }
+                    let appOpenAdsEnabled = snapshot.data()?["appOpenAdsEnabled"] as? Bool ?? false
+                    if appOpenAdsEnabled != self.appOpenAdsEnabled {
+                        self.appOpenAdsEnabled = appOpenAdsEnabled
                     }
                 }
                 guard let url = snapshot?.data()?["baseUrl"] as? String, !url.isEmpty else { return }
