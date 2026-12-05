@@ -17,8 +17,7 @@ final class AdManager: ObservableObject {
     #else
     static let bannerUnitID = "ca-app-pub-6754188955033183/9583570803"
     static let rewardedUnitID = "ca-app-pub-6754188955033183/4079962683"
-    /// Empty until the unit is created in AdMob; no app-open ad is requested while it is.
-    static let appOpenUnitID = ""
+    static let appOpenUnitID = "ca-app-pub-6754188955033183/4068814810"
     #endif
     static let rewardDuration: TimeInterval = 24 * 3600
 
